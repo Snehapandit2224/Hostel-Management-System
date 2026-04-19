@@ -78,7 +78,7 @@ public class WardenController {
     @PostMapping("/applications/{id}/allocate")
     public ResponseEntity<ApiResponse<ApplicationResponseDTO>> allocate(
             @PathVariable Long id,
-            @RequestParam Long roomId,
+            @RequestParam(required = false) Long roomId,
             @RequestParam Long bedId,
             Authentication auth) {
         return ResponseEntity.ok(ApiResponse.success(

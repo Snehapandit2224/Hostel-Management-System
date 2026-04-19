@@ -17,6 +17,10 @@ public class ApplicationResponseDTO {
     private String status;
     private String preferredBlock;
     private String preferredRoomType;
+    private Long selectedRoomId;
+    private String selectedRoomNumber;
+    private String selectedRoomType;
+    private BigDecimal selectedRoomAllocationFee;
     private Long allocatedRoomId;
     private String allocatedRoomNumber;
     private String allocatedRoomType;

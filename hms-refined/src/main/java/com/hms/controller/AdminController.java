@@ -30,6 +30,7 @@ public class AdminController {
 
     private final AuthService authService;
     private final RoomService roomService;
+    private final BusService busService;
     private final BusPassService busPassService;
     private final ApplicationService applicationService;
     private final FeeService feeService;
@@ -93,6 +94,38 @@ public class AdminController {
             @PathVariable Long id, @RequestParam String status) {
         roomService.updateRoomStatus(id, status);
         return ResponseEntity.ok(ApiResponse.success(null, "Room status updated"));
+    }
+
+    // ── Bus Network ─────────────────────────────────────────
+
+    /** POST /api/admin/bus/routes */
+    @PostMapping("/bus/routes")
+    public ResponseEntity<ApiResponse<BusRouteResponseDTO>> createBusRoute(
+            @Valid @RequestBody CreateBusRouteRequestDTO req) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(busService.createRoute(req), "Bus route created"));
+    }
+
+    /** GET /api/admin/bus/routes */
+    @GetMapping("/bus/routes")
+    public ResponseEntity<ApiResponse<List<BusRouteResponseDTO>>> allBusRoutes() {
+        return ResponseEntity.ok(ApiResponse.success(busService.getAllRoutes()));
+    }
+
+    /** GET /api/admin/bus/routes/{routeId}/buses */
+    @GetMapping("/bus/routes/{routeId}/buses")
+    public ResponseEntity<ApiResponse<List<BusResponseDTO>>> busesByRoute(@PathVariable Long routeId) {
+        return ResponseEntity.ok(ApiResponse.success(busService.getAvailableBusesByRoute(routeId)));
+    }
+
+    /** POST /api/admin/bus/routes/{routeId}/buses */
+    @PostMapping("/bus/routes/{routeId}/buses")
+    public ResponseEntity<ApiResponse<BusResponseDTO>> createBus(
+            @PathVariable Long routeId,
+            @Valid @RequestBody CreateBusRequestDTO req) {
+        req.setRouteId(routeId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(busService.createBus(req), "Bus created"));
     }
 
     // ── Bus Pass ─────────────────────────────────────────────

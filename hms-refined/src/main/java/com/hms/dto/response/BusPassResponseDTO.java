@@ -8,6 +8,10 @@ public class BusPassResponseDTO {
     private Long studentId;
     private String studentName;
     private String studentUsn;
+    private Long busId;
+    private String busNumber;
+    private Long routeId;
+    private String routeName;
     private String routeNumber;
     private String fromStop;
     private String toStop;

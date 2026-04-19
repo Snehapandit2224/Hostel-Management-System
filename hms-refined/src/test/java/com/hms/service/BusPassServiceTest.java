@@ -43,13 +43,17 @@ class BusPassServiceTest {
     @Mock private BusPassRepository busPassRepo;
     @Mock private StudentRepository studentRepo;
     @Mock private AdminRepository adminRepo;
+    @Mock private BusRepository busRepo;
     @Mock private EventPublisher eventPublisher;
+    @Mock private BusService busService;
 
     @InjectMocks
     private BusPassServiceImpl busPassService;
 
     private Student student;
     private Admin admin;
+    private Bus bus;
+    private BusRoute route;
     private BusPass pendingPass;
     private BusPass approvedPass;
 
@@ -70,12 +74,27 @@ class BusPassServiceTest {
         admin.setRole(User.Role.ADMIN);
         admin.setActive(true);
 
+        route = new BusRoute();
+        route.setId(100L);
+        route.setRouteCode("400E");
+        route.setRouteName("Silk Board ↔ PES University");
+        route.setFromStop("Silk Board Junction");
+        route.setToStop("PES University, RR Nagar");
+        route.setEstimatedDuration("40 mins");
+        route.setActive(true);
+
+        bus = new Bus();
+        bus.setId(200L);
+        bus.setBusRoute(route);
+        bus.setBusNumber("KA-01-AB-4001");
+        bus.setCapacity(45);
+        bus.setOccupiedSeats(0);
+        bus.setActive(true);
+
         pendingPass = new BusPass();
         pendingPass.setId(10L);
         pendingPass.setStudent(student);
-        pendingPass.setRouteNumber("RT-42");
-        pendingPass.setFromStop("PES University");
-        pendingPass.setToStop("Kempegowda Bus Station");
+        pendingPass.setBus(bus);
         pendingPass.setValidFrom(LocalDate.now());
         pendingPass.setValidTo(LocalDate.now().plusMonths(6));
         pendingPass.setStatus(BusPass.BusPassStatus.PENDING);
@@ -83,9 +102,7 @@ class BusPassServiceTest {
         approvedPass = new BusPass();
         approvedPass.setId(11L);
         approvedPass.setStudent(student);
-        approvedPass.setRouteNumber("RT-42");
-        approvedPass.setFromStop("PES University");
-        approvedPass.setToStop("Kempegowda Bus Station");
+        approvedPass.setBus(bus);
         approvedPass.setStatus(BusPass.BusPassStatus.APPROVED);
         approvedPass.setPassNumber("BP-ABCD1234");
     }
@@ -96,6 +113,7 @@ class BusPassServiceTest {
     @DisplayName("Apply fails when student already has a PENDING bus pass")
     void shouldThrowWhenPendingPassExists() {
         when(studentRepo.findByUsername("student1")).thenReturn(Optional.of(student));
+        when(busRepo.findById(200L)).thenReturn(Optional.of(bus));
         when(busPassRepo.existsByStudentAndStatus(student, BusPass.BusPassStatus.PENDING))
                 .thenReturn(true);
 
@@ -112,6 +130,7 @@ class BusPassServiceTest {
     @DisplayName("Apply fails when student already has an APPROVED (active) bus pass")
     void shouldThrowWhenApprovedPassExists() {
         when(studentRepo.findByUsername("student1")).thenReturn(Optional.of(student));
+        when(busRepo.findById(200L)).thenReturn(Optional.of(bus));
         when(busPassRepo.existsByStudentAndStatus(student, BusPass.BusPassStatus.PENDING))
                 .thenReturn(false);
         when(busPassRepo.existsByStudentAndStatus(student, BusPass.BusPassStatus.APPROVED))
@@ -144,6 +163,7 @@ class BusPassServiceTest {
         assertThat(response.getPassNumber()).isNotBlank();
         assertThat(response.getPassNumber()).startsWith("BP-");
         verify(eventPublisher).publish(any(), any());
+        verify(busService, never()).allocateSeat(anyLong());
     }
 
     // ── Test 4: Admin rejects ─────────────────────────────────
@@ -154,6 +174,7 @@ class BusPassServiceTest {
         when(busPassRepo.findById(10L)).thenReturn(Optional.of(pendingPass));
         when(adminRepo.findByUsername("admin")).thenReturn(Optional.of(admin));
         when(busPassRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        doNothing().when(busService).releaseSeat(200L);
         doNothing().when(eventPublisher).publish(any(), any());
 
         BusPassReviewRequestDTO req = new BusPassReviewRequestDTO();
@@ -165,6 +186,7 @@ class BusPassServiceTest {
         assertThat(response.getStatus()).isEqualTo("REJECTED");
         assertThat(response.getPassNumber()).isNull();
         verify(eventPublisher).publish(any(), any());
+        verify(busService).releaseSeat(200L);
     }
 
     // ── Test 5: Non-PENDING pass cannot be reviewed ───────────
@@ -213,9 +235,7 @@ class BusPassServiceTest {
 
     private BusPassApplicationRequestDTO makeRequest() {
         BusPassApplicationRequestDTO req = new BusPassApplicationRequestDTO();
-        req.setRouteNumber("RT-42");
-        req.setFromStop("PES University");
-        req.setToStop("Kempegowda Bus Station");
+        req.setBusId(200L);
         req.setValidFrom(LocalDate.now());
         req.setValidTo(LocalDate.now().plusMonths(6));
         return req;

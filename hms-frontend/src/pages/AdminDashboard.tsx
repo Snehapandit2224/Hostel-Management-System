@@ -27,6 +27,8 @@ const AdminDashboard: React.FC = () => {
   // Data states
   const [applications, setApplications] = useState<any[]>([]);
   const [busPasses, setBusPasses] = useState<any[]>([]);
+  const [busRoutes, setBusRoutes] = useState<any[]>([]);
+  const [routeBuses, setRouteBuses] = useState<any[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
   const [complaints, setComplaints] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
@@ -37,7 +39,9 @@ const AdminDashboard: React.FC = () => {
   const [roomFilterBlock, setRoomFilterBlock] = useState("");
   const [roomFilterStatus, setRoomFilterStatus] = useState("");
   const [newRoom, setNewRoom] = useState({ roomNumber: "", block: "", floor: 0, capacity: 2, roomType: "SINGLE" });
-  const [newBed, setNewBed] = useState({ roomId: null as number | null, bedNumber: "" });
+  const [newBusRoute, setNewBusRoute] = useState({ routeCode: "", routeName: "", fromStop: "", toStop: "", estimatedDuration: "" });
+  const [newBus, setNewBus] = useState({ routeId: "", busNumber: "", capacity: 40 });
+  const [selectedBusRouteId, setSelectedBusRouteId] = useState("");
   const [newUser, setNewUser] = useState({
     username: "",
     email: "",
@@ -153,6 +157,7 @@ const AdminDashboard: React.FC = () => {
       const respSetters: Record<string, Function> = {
         applications: setApplications,
         "bus-passes": setBusPasses,
+        "bus-network": setBusRoutes,
         rooms: setRooms,
         complaints: setComplaints,
         payments: setPayments,
@@ -162,6 +167,7 @@ const AdminDashboard: React.FC = () => {
       let res;
       if (activeTab === "applications") res = await adminAPI.getApplications();
       else if (activeTab === "bus-passes") res = await adminAPI.getAllBusPasses();
+      else if (activeTab === "bus-network") res = await adminAPI.getBusRoutes();
       else if (activeTab === "rooms") res = await adminAPI.getRooms();
       else if (activeTab === "complaints") res = await adminAPI.getAllComplaints();
       else if (activeTab === "payments") res = await adminAPI.getAllPayments();
@@ -209,15 +215,68 @@ const AdminDashboard: React.FC = () => {
     handleAction(() => adminAPI.createRoom(normalizedRoom), "Room created successfully");
   };
 
-  const addBed = (e: React.FormEvent) => {
+  const createBusRoute = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newBed.roomId) return;
-    handleAction(() => adminAPI.addBed(newBed.roomId!, { bedLabel: newBed.bedNumber }), "Bed added successfully");
+    try {
+      setLoading(true);
+      const res = await adminAPI.createBusRoute(newBusRoute);
+      const createdRoute = res.data.data;
+      
+      // Reload bus routes
+      const routesRes = await adminAPI.getBusRoutes();
+      const routes = routesRes.data.data || [];
+      setBusRoutes(routes);
+      
+      // Auto-select the newly created route
+      if (createdRoute && createdRoute.id) {
+        setSelectedBusRouteId(String(createdRoute.id));
+      }
+      
+      // Reset form
+      setNewBusRoute({ routeCode: "", routeName: "", fromStop: "", toStop: "", estimatedDuration: "" });
+      
+      setSuccess("Bus route created successfully");
+      setTimeout(() => setSuccess(null), 3000);
+    } catch (err: any) {
+      setError(err.response?.data?.message || "Failed to create bus route");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const createBus = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBusRouteId) {
+      setError("Please select a bus route before adding a bus");
+      return;
+    }
+    handleAction(
+      () => adminAPI.createBus(Number(selectedBusRouteId), { ...newBus, routeId: Number(selectedBusRouteId) }),
+      "Bus created successfully"
+    );
   };
 
   const updateRoomStatus = (id: number, status: string) => {
     handleAction(() => adminAPI.updateRoomStatus(id, status), "Room status updated");
   };
+
+  useEffect(() => {
+    const loadRouteBuses = async () => {
+      if (activeTab !== "bus-network" || !selectedBusRouteId) {
+        setRouteBuses([]);
+        return;
+      }
+
+      try {
+        const res = await adminAPI.getBusesForRoute(Number(selectedBusRouteId));
+        setRouteBuses(res.data.data || []);
+      } catch {
+        setRouteBuses([]);
+      }
+    };
+
+    loadRouteBuses();
+  }, [activeTab, selectedBusRouteId]);
 
   const fetchReport = async (type: string) => {
     setLoading(true);
@@ -307,7 +366,7 @@ const AdminDashboard: React.FC = () => {
         <h1 className="text-2xl font-bold mb-6 text-slate-900">Admin Command Center</h1>
         
         <div className="dashboard-tabstrip">
-          {["Applications", "Bus Passes", "Rooms", "Complaints", "Payments", "Tasks", "Users", "Reports"].map(t => (
+          {["Applications", "Bus Passes", "Bus Network", "Rooms", "Complaints", "Payments", "Tasks", "Users", "Reports"].map(t => (
             <Button
               key={t}
               onClick={() => { setActiveTab(t.toLowerCase().replace(" ", "-")); setReportsData(null); }}
@@ -385,7 +444,8 @@ const AdminDashboard: React.FC = () => {
                     <tr key={bp.id}>
                       <td className="px-6 py-4">
                         <div className="font-medium">{bp.studentName}</div>
-                        <div className="text-xs text-gray-500">Route: {bp.route}</div>
+                        <div className="text-xs text-gray-500">{bp.busNumber ? `Bus: ${bp.busNumber}` : ''}</div>
+                        <div className="text-xs text-gray-500">Route: {bp.routeNumber}{bp.routeName ? ` | ${bp.routeName}` : ''}</div>
                       </td>
                       <td className="px-6 py-4"><StatusBadge status={bp.status}/></td>
                       <td className="px-6 py-4 text-xs font-mono">
@@ -406,9 +466,100 @@ const AdminDashboard: React.FC = () => {
             </div>
           )}
 
+          {activeTab === "bus-network" && (
+            <div className="p-6 space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-gray-50 p-4 rounded-xl border">
+                <form onSubmit={createBusRoute} className="space-y-4">
+                  <h3 className="font-bold border-b pb-2">New Bus Route</h3>
+                  <Input className="h-10" placeholder="Route Code (e.g. BMTC-400E)" value={newBusRoute.routeCode} onChange={e => setNewBusRoute({ ...newBusRoute, routeCode: e.target.value })} required />
+                  <Input className="h-10" placeholder="Route Name" value={newBusRoute.routeName} onChange={e => setNewBusRoute({ ...newBusRoute, routeName: e.target.value })} required />
+                  <Input className="h-10" placeholder="From Stop" value={newBusRoute.fromStop} onChange={e => setNewBusRoute({ ...newBusRoute, fromStop: e.target.value })} required />
+                  <Input className="h-10" placeholder="To Stop" value={newBusRoute.toStop} onChange={e => setNewBusRoute({ ...newBusRoute, toStop: e.target.value })} required />
+                  <Input className="h-10" placeholder="Estimated Duration" value={newBusRoute.estimatedDuration} onChange={e => setNewBusRoute({ ...newBusRoute, estimatedDuration: e.target.value })} />
+                  <Button className="w-full" type="submit">Add Route</Button>
+                </form>
+
+                <form onSubmit={createBus} className="space-y-4">
+                  <h3 className="font-bold border-b pb-2">Add Bus to Route</h3>
+                  <FormSelect
+                    value={selectedBusRouteId || '__NONE__'}
+                    onValueChange={value => setSelectedBusRouteId(value === '__NONE__' ? '' : value)}
+                    options={[
+                      { value: '__NONE__', label: 'Select Route' },
+                      ...busRoutes.map((route: any) => ({ value: String(route.id), label: `${route.routeCode} | ${route.routeName}` })),
+                    ]}
+                  />
+                  <Input className="h-10" placeholder="Bus Number" value={newBus.busNumber} onChange={e => setNewBus({ ...newBus, busNumber: e.target.value })} required />
+                  <div>
+                    <label className="text-sm font-medium text-gray-700 mb-1 block">Available Seats</label>
+                    <Input className="h-10" type="number" min={1} placeholder="Capacity" value={newBus.capacity} onChange={e => setNewBus({ ...newBus, capacity: Number(e.target.value) })} required />
+                  </div>
+                  <Button className="w-full" type="submit">Add Bus</Button>
+                </form>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="dashboard-card">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="font-bold">Routes</h3>
+                    <span className="text-xs text-gray-500">{busRoutes.length} routes</span>
+                  </div>
+                  <div className="space-y-3 max-h-[380px] overflow-auto pr-1">
+                    {busRoutes.map((route: any) => (
+                      <button
+                        key={route.id}
+                        type="button"
+                        onClick={() => setSelectedBusRouteId(String(route.id))}
+                        className={`w-full text-left rounded-lg border p-3 transition ${selectedBusRouteId === String(route.id) ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white'}`}
+                      >
+                        <div className="flex justify-between items-start gap-3">
+                          <div>
+                            <p className="font-medium">{route.routeCode}</p>
+                            <p className="text-sm text-gray-600">{route.routeName}</p>
+                            <p className="text-xs text-gray-500">{route.fromStop} → {route.toStop}</p>
+                          </div>
+                          <div className="text-right text-xs text-gray-500">
+                            <div>{route.availableBuses} buses available</div>
+                            <div>{route.totalBuses} total buses</div>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="dashboard-card">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="font-bold">Available Buses</h3>
+                    <span className="text-xs text-gray-500">{selectedBusRouteId ? routeBuses.length : 0} buses</span>
+                  </div>
+                  {!selectedBusRouteId ? (
+                    <p className="text-sm text-gray-500">Select a route to view its buses.</p>
+                  ) : routeBuses.length === 0 ? (
+                    <p className="text-sm text-amber-700">No available buses on this route.</p>
+                  ) : (
+                    <div className="space-y-3 max-h-[380px] overflow-auto pr-1">
+                      {routeBuses.map((bus: any) => (
+                        <div key={bus.id} className="rounded-lg border p-3">
+                          <div className="flex justify-between items-start gap-3">
+                            <div>
+                              <p className="font-medium">{bus.busNumber}</p>
+                              <p className="text-xs text-gray-500">Capacity {bus.capacity} | Occupied {bus.occupiedSeats} | Free {bus.availableSeats}</p>
+                            </div>
+                            <StatusBadge status={bus.full ? 'FULL' : 'AVAILABLE'} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === "rooms" && (
             <div className="p-6">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8 bg-gray-50 p-4 rounded-xl border">
+              <div className="grid grid-cols-1 gap-6 mb-8 bg-gray-50 p-4 rounded-xl border">
                  <form onSubmit={createRoom} className="space-y-4">
                     <h3 className="font-bold border-b pb-2">New Room</h3>
                     <div className="grid grid-cols-2 gap-2">
@@ -439,19 +590,11 @@ const AdminDashboard: React.FC = () => {
                       <p className="col-span-2 text-xs text-slate-500">
                         Capacity is auto-set from room type to avoid inconsistent room configuration.
                       </p>
+                      <p className="col-span-2 text-xs text-slate-500">
+                        Beds are auto-created as BED-1 to BED-{newRoom.capacity} when this room is added.
+                      </p>
                     </div>
                     <Button className="w-full" type="submit">Add Room</Button>
-                 </form>
-                 <form onSubmit={addBed} className="space-y-4">
-                    <h3 className="font-bold border-b pb-2">Assign Bed</h3>
-                    <FormSelect
-                     value={newBed.roomId ? String(newBed.roomId) : ''}
-                     onValueChange={value => setNewBed({...newBed, roomId: parseInt(value) || null})}
-                     placeholder="Select Room"
-                     options={rooms.map(r => ({ value: String(r.id), label: `${r.block}-${r.roomNumber}` }))}
-                    />
-                    <Input className="w-full" placeholder="Bed Label (e.g. BED-1)" value={newBed.bedNumber} onChange={e=>setNewBed({...newBed, bedNumber: e.target.value})} required/>
-                    <Button className="w-full" type="submit">Register Bed</Button>
                  </form>
               </div>
 

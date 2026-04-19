@@ -48,6 +48,7 @@ class AllocationServiceTest {
     @Mock private WardenRepository wardenRepo;
     @Mock private RoomRepository roomRepo;
     @Mock private BedRepository bedRepo;
+    @Mock private FeePaymentRepository feePaymentRepo;
     @Mock private EventPublisher eventPublisher;
 
     @InjectMocks

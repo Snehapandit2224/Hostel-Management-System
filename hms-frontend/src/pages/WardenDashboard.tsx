@@ -10,7 +10,6 @@ import { toast } from '../components/ui/toast';
 import { FormSelect } from '../components/ui/form-select';
 import { Textarea } from '../components/ui/textarea';
 import { getNotificationAudienceLabel } from '../utils/notificationAudience';
-import { normalizeLatestPaymentRecords } from '../utils/paymentRecords';
 
 const WardenDashboard: React.FC = () => {
   const user = useAuthStore((state) => state.user);
@@ -29,7 +28,7 @@ const WardenDashboard: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
 
   // Form states for actions
-  const [allocateForm, setAllocateForm] = useState<Record<number, { roomId: number | null; bedId: number | null; overrideRoomType?: boolean }>>({});
+  const [allocateForm, setAllocateForm] = useState<Record<number, { bedId: number | null }>>({});
   const [roomStatusUpdate, setRoomStatusUpdate] = useState<Record<number, string>>({});
   const [assignForm, setAssignForm] = useState<Record<number, { staffId: number | null }>>({});
 
@@ -75,7 +74,12 @@ const WardenDashboard: React.FC = () => {
         setStaff(staffRes.data.data || []);
       } else if (activeTab === 'payments') {
         const res = await wardenAPI.getAllPayments();
-        setPayments(normalizeLatestPaymentRecords(res.data.data || []));
+        const allPayments = res.data.data || [];
+        allPayments.sort(
+          (a: any, b: any) =>
+            new Date(b?.createdAt || 0).getTime() - new Date(a?.createdAt || 0).getTime()
+        );
+        setPayments(allPayments);
       } else if (activeTab === 'rooms') {
         const res = await wardenAPI.getRooms();
         setRooms(res.data.data || []);
@@ -114,19 +118,19 @@ const WardenDashboard: React.FC = () => {
 
   const handleRoomAllocation = async (appId: number) => {
     const form = allocateForm[appId];
-    if (!form || !form.roomId || !form.bedId) {
-      setError('Please select both room and bed');
+    if (!form || !form.bedId) {
+      setError('Please select a bed');
       return;
     }
     try {
       setLoading(true);
-      const res = await wardenAPI.allocateRoom(appId, form.roomId, form.bedId);
+      const res = await wardenAPI.allocateBed(appId, form.bedId);
       setApplications(applications.map((app) => (app.id === appId ? res.data.data : app)));
-      setAllocateForm({ ...allocateForm, [appId]: { roomId: null, bedId: null } });
-      setSuccess('Room allocated successfully');
+      setAllocateForm({ ...allocateForm, [appId]: { bedId: null } });
+      setSuccess('Bed allocated successfully');
       setTimeout(() => setSuccess(null), 3000);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to allocate room');
+      setError(err.response?.data?.message || 'Failed to allocate bed');
     } finally {
       setLoading(false);
     }
@@ -346,6 +350,9 @@ const WardenDashboard: React.FC = () => {
                           <p className="font-bold text-lg">{app.studentName}</p>
                           <p className="text-sm text-gray-600">Preferred Block: {app.preferredBlock}</p>
                           <p className="text-sm text-gray-600">Room Type: {app.preferredRoomType}</p>
+                          <p className="text-sm text-gray-600">
+                            Selected Room: {app.selectedRoomNumber ? `${app.selectedRoomNumber} (${app.selectedRoomType})` : 'Not selected'}
+                          </p>
                           {app.dues && app.dues > 0 && (
                             <p className="text-sm text-red-600 font-medium mt-1">⚠ Dues: ₹{app.dues}</p>
                           )}
@@ -382,92 +389,53 @@ const WardenDashboard: React.FC = () => {
                         <div className="bg-blue-50 p-3 rounded space-y-2 border-t pt-3">
                           {app.dues && app.dues > 0 && (
                             <div className="text-sm bg-red-100 text-red-700 p-2 rounded">
-                              ⚠ Student cannot be allocated room: Dues: ₹{app.dues} must be paid first
+                              ⚠ Student cannot be allocated bed: compulsory dues of ₹{app.dues} must be paid and verified first
                             </div>
                           )}
-                          <p className="text-sm font-medium">Allocate Room & Bed:</p>
+                          <p className="text-sm font-medium">Allocate Bed in Student-Selected Room:</p>
                           {(() => {
-                            const matchingRooms = rooms.filter((r) => (r.status === 'AVAILABLE' || r.status === 'PARTIALLY_OCCUPIED') && r.roomType === app.preferredRoomType);
-                            const alternativeRooms = rooms.filter((r) => (r.status === 'AVAILABLE' || r.status === 'PARTIALLY_OCCUPIED') && r.roomType !== app.preferredRoomType);
-                            const showOverride = allocateForm[app.id]?.overrideRoomType;
+                            const selectedRoom = rooms.find((r) => r.id === app.selectedRoomId);
 
                             return (
                               <>
-                                {matchingRooms.length === 0 && alternativeRooms.length === 0 && (
+                                {!selectedRoom && (
                                   <div className="text-sm bg-red-100 text-red-700 p-2 rounded">
-                                    No rooms available for allocation
+                                    Student has not selected an available room yet
                                   </div>
                                 )}
 
-                                {matchingRooms.length === 0 && alternativeRooms.length > 0 && !showOverride && (
-                                  <div className="text-sm bg-yellow-100 text-yellow-800 p-2 rounded space-y-2">
-                                    <p>⚠ No {app.preferredRoomType} rooms available.</p>
-                                    <p>Available alternatives:</p>
-                                    <ul className="text-xs ml-4 list-disc">
-                                      {[...new Set(alternativeRooms.map(r => r.roomType))].map(type => (
-                                        <li key={type}>{type} ({alternativeRooms.filter(r => r.roomType === type).length} available)</li>
-                                      ))}
-                                    </ul>
-                                    <Button
-                                      onClick={() => setAllocateForm({...allocateForm, [app.id]: {...allocateForm[app.id], overrideRoomType: true}})}
-                                      size="sm"
-                                      className="bg-yellow-600 hover:bg-yellow-700 text-white"
-                                    >
-                                      View Alternatives
-                                    </Button>
+                                {selectedRoom && (
+                                  <div className="text-xs text-blue-700 bg-blue-100 p-2 rounded">
+                                    Room: {selectedRoom.block}-{selectedRoom.roomNumber} ({selectedRoom.roomType})
                                   </div>
                                 )}
 
-                                <div className="grid grid-cols-3 gap-2">
-                                  <FormSelect
-                                    value={allocateForm[app.id]?.roomId ? String(allocateForm[app.id]?.roomId) : '__NONE__'}
-                                    onValueChange={(value) =>
-                                      setAllocateForm({
-                                        ...allocateForm,
-                                        [app.id]: { ...allocateForm[app.id], roomId: value === '__NONE__' ? null : parseInt(value) || null },
-                                      })
-                                    }
-                                    options={[
-                                      { value: '__NONE__', label: 'Select Room' },
-                                      ...(showOverride ? alternativeRooms : matchingRooms).map((r) => ({
-                                        value: String(r.id),
-                                        label: `${r.block}-${r.roomNumber} (${r.roomType})`,
-                                      })),
-                                    ]}
-                                    disabled={app.dues > 0}
-                                  />
+                                <div className="grid grid-cols-2 gap-2">
                                   <FormSelect
                                     value={allocateForm[app.id]?.bedId ? String(allocateForm[app.id]?.bedId) : '__NONE__'}
                                     onValueChange={(value) =>
                                       setAllocateForm({
                                         ...allocateForm,
-                                        [app.id]: { ...allocateForm[app.id], bedId: value === '__NONE__' ? null : parseInt(value) || null },
+                                        [app.id]: { bedId: value === '__NONE__' ? null : parseInt(value) || null },
                                       })
                                     }
                                     options={[
                                       { value: '__NONE__', label: 'Select Bed' },
-                                      ...((allocateForm[app.id]?.roomId &&
-                                        rooms
-                                          .find((r) => r.id === allocateForm[app.id]?.roomId)
-                                          ?.beds?.filter((b: any) => b.status === 'AVAILABLE')
+                                      ...((selectedRoom?.beds
+                                          ?.filter((b: any) => b.status === 'AVAILABLE')
                                           .map((b: any) => ({ value: String(b.id), label: b.bedLabel }))) || []),
                                     ]}
-                                    disabled={app.dues > 0}
+                                    disabled={app.dues > 0 || !selectedRoom}
                                   />
                                   <Button
                                     onClick={() => handleRoomAllocation(app.id)}
                                     size="sm"
                                     className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
-                                    disabled={app.dues > 0}
+                                    disabled={app.dues > 0 || !selectedRoom}
                                   >
                                     Allocate
                                   </Button>
                                 </div>
-                                {showOverride && (
-                                  <div className="text-xs text-orange-600 bg-orange-50 p-1 rounded">
-                                    ⚠ Allocating {rooms.find(r => r.id === allocateForm[app.id]?.roomId)?.roomType} instead of {app.preferredRoomType}
-                                  </div>
-                                )}
                               </>
                             );
                           })()}
@@ -478,9 +446,6 @@ const WardenDashboard: React.FC = () => {
                         <div className="text-sm bg-green-50 p-2 rounded">
                           <p className="text-green-700 font-medium">✓ Room Allocated: {app.allocatedRoomNumber} | Bed: {app.allocatedBedLabel}</p>
                           <p className="text-gray-600 text-xs mt-1">Room Type: {app.allocatedRoomType}</p>
-                          {app.allocatedRoomType !== app.preferredRoomType && (
-                            <p className="text-orange-600 text-xs mt-1">⚠ Note: Allocated {app.allocatedRoomType} differs from preferred {app.preferredRoomType}</p>
-                          )}
                         </div>
                       )}
                     </div>

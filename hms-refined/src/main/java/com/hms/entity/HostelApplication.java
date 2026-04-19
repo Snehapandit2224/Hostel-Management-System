@@ -43,6 +43,14 @@ public class HostelApplication {
 
     private String preferredRoomType;
 
+    /**
+     * Room selected by student at application time.
+     * Warden later allocates only the bed within this chosen room.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "selected_room_id")
+    private Room selectedRoom;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "allocated_room_id")
     private Room allocatedRoom;

@@ -10,6 +10,7 @@ import com.hms.observer.EventPublisher;
 import com.hms.observer.HmsEvent;
 import com.hms.repository.*;
 import com.hms.service.BusPassService;
+import com.hms.service.BusService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -36,12 +37,15 @@ public class BusPassServiceImpl implements BusPassService {
     private final BusPassRepository busPassRepo;
     private final StudentRepository studentRepo;
     private final AdminRepository adminRepo;
+    private final BusRepository busRepo;
+    private final BusService busService;
     private final EventPublisher eventPublisher;
 
     @Override
     @Transactional
     public BusPassResponseDTO applyForBusPass(String username, BusPassApplicationRequestDTO req) {
         Student student = getStudent(username);
+        Bus bus = getBus(req.getBusId());
 
         if (busPassRepo.existsByStudentAndStatus(student, BusPass.BusPassStatus.PENDING)) {
             throw new DuplicateApplicationException("You already have a pending bus pass application.");
@@ -50,16 +54,26 @@ public class BusPassServiceImpl implements BusPassService {
             throw new DuplicateApplicationException("You already have an active bus pass. Cancel it first.");
         }
 
+        if (!bus.isActive()) {
+            throw new BadRequestException("Selected bus is not active.");
+        }
+        if (bus.isFull()) {
+            throw new BadRequestException("Selected bus is already full.");
+        }
+
         BusPass pass = new BusPass();
         pass.setStudent(student);
-        pass.setRouteNumber(req.getRouteNumber());
-        pass.setFromStop(req.getFromStop());
-        pass.setToStop(req.getToStop());
+        pass.setBus(bus);
+        pass.setRouteNumber(bus.getBusRoute().getRouteCode());
+        pass.setFromStop(bus.getBusRoute().getFromStop());
+        pass.setToStop(bus.getBusRoute().getToStop());
         pass.setValidFrom(req.getValidFrom());
         pass.setValidTo(req.getValidTo());
         pass.setStatus(BusPass.BusPassStatus.PENDING);
 
         BusPass saved = busPassRepo.save(pass);
+
+        busService.allocateSeat(bus.getId());
 
         eventPublisher.publish(HmsEvent.BUS_PASS_APPLIED, EventPayload.builder()
                 .entityId(saved.getId())
@@ -132,6 +146,7 @@ public class BusPassServiceImpl implements BusPassService {
             msg = "Your bus pass #" + id + " has been APPROVED! Pass No: " + pass.getPassNumber();
         } else if ("REJECTED".equals(decision)) {
             pass.setStatus(BusPass.BusPassStatus.REJECTED);
+            busService.releaseSeat(pass.getBus().getId());
             event = HmsEvent.BUS_PASS_REJECTED;
             msg = "Your bus pass application #" + id + " has been rejected. Remarks: " + req.getRemarks();
         } else {
@@ -160,6 +175,9 @@ public class BusPassServiceImpl implements BusPassService {
         if (pass.getStatus() == BusPass.BusPassStatus.CANCELLED) {
             throw new InvalidStatusTransitionException("Bus pass is already cancelled.");
         }
+        if (pass.getStatus() == BusPass.BusPassStatus.PENDING || pass.getStatus() == BusPass.BusPassStatus.APPROVED) {
+            busService.releaseSeat(pass.getBus().getId());
+        }
         pass.setStatus(BusPass.BusPassStatus.CANCELLED);
         return toResponse(busPassRepo.save(pass));
     }
@@ -173,6 +191,10 @@ public class BusPassServiceImpl implements BusPassService {
                 .studentId(s.getId())
                 .studentName(s.getFullName())
                 .studentUsn(s.getUsn())
+            .busId(b.getBus() != null ? b.getBus().getId() : null)
+            .busNumber(b.getBus() != null ? b.getBus().getBusNumber() : null)
+            .routeId(b.getBus() != null && b.getBus().getBusRoute() != null ? b.getBus().getBusRoute().getId() : null)
+            .routeName(b.getBus() != null && b.getBus().getBusRoute() != null ? b.getBus().getBusRoute().getRouteName() : null)
                 .routeNumber(b.getRouteNumber())
                 .fromStop(b.getFromStop())
                 .toStop(b.getToStop())
@@ -195,5 +217,13 @@ public class BusPassServiceImpl implements BusPassService {
     private Student getStudent(String username) {
         return studentRepo.findByUsername(username)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found: " + username));
+    }
+
+    private Bus getBus(Long id) {
+        if (id == null) {
+            throw new BadRequestException("Bus selection is required.");
+        }
+        return busRepo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Bus not found: " + id));
     }
 }

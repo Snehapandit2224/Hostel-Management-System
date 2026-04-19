@@ -20,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -32,6 +33,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class RoomServiceImpl implements RoomService {
+
+    private static final BigDecimal SINGLE_ROOM_FEE = new BigDecimal("60000.00");
+    private static final BigDecimal DOUBLE_ROOM_FEE = new BigDecimal("50000.00");
+    private static final BigDecimal TRIPLE_ROOM_FEE = new BigDecimal("40000.00");
 
     private final RoomRepository roomRepository;
     private final BedRepository bedRepository;
@@ -51,7 +56,17 @@ public class RoomServiceImpl implements RoomService {
         room.setRoomType(Room.RoomType.valueOf(req.getRoomType().toUpperCase()));
         room.setStatus(Room.RoomStatus.AVAILABLE);
         Room saved = roomRepository.save(room);
-        log.info("[Room] Created room: {}", saved.getRoomNumber());
+
+        // Auto-provision beds so allocation can start immediately for the new room.
+        for (int i = 1; i <= saved.getCapacity(); i++) {
+            Bed bed = new Bed();
+            bed.setRoom(saved);
+            bed.setBedLabel("BED-" + i);
+            bed.setStatus(Bed.BedStatus.AVAILABLE);
+            bedRepository.save(bed);
+        }
+
+        log.info("[Room] Created room: {} with {} auto-generated beds", saved.getRoomNumber(), saved.getCapacity());
         return toRoomResponse(saved);
     }
 
@@ -196,6 +211,8 @@ public class RoomServiceImpl implements RoomService {
                 .floor(r.getFloor())
                 .capacity(r.getCapacity())
                 .occupiedBeds(r.getOccupiedBedCount())
+                .availableBeds(Math.max(r.getCapacity() - r.getOccupiedBedCount(), 0))
+                .allocationFee(getAccommodationFeeForRoom(r))
                 .roomType(r.getRoomType().name())
                 .status(r.getStatus().name())
                 .beds(bedResponses)
@@ -219,5 +236,16 @@ public class RoomServiceImpl implements RoomService {
     private Room getRoom(Long id) {
         return roomRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Room not found with id: " + id));
+    }
+
+    private BigDecimal getAccommodationFeeForRoom(Room room) {
+        if (room.getRoomType() == null) {
+            return TRIPLE_ROOM_FEE;
+        }
+        return switch (room.getRoomType()) {
+            case SINGLE -> SINGLE_ROOM_FEE;
+            case DOUBLE -> DOUBLE_ROOM_FEE;
+            case TRIPLE -> TRIPLE_ROOM_FEE;
+        };
     }
 }

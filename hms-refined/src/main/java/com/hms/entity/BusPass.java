@@ -37,6 +37,10 @@ public class BusPass {
     @JoinColumn(name = "student_id", nullable = false)
     private Student student;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "bus_id", nullable = false)
+    private Bus bus;
+
     @Column(nullable = false)
     private String routeNumber;
 

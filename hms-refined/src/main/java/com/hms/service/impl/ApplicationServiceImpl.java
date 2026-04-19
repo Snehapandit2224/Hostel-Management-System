@@ -16,8 +16,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -51,6 +53,10 @@ import java.util.stream.Collectors;
 @Slf4j
 public class ApplicationServiceImpl implements ApplicationService {
 
+    private static final BigDecimal SINGLE_ROOM_FEE = new BigDecimal("60000.00");
+    private static final BigDecimal DOUBLE_ROOM_FEE = new BigDecimal("50000.00");
+    private static final BigDecimal TRIPLE_ROOM_FEE = new BigDecimal("40000.00");
+
     private final HostelApplicationRepository applicationRepo;
     private final StudentRepository studentRepo;
     private final WardenRepository wardenRepo;
@@ -80,13 +86,33 @@ public class ApplicationServiceImpl implements ApplicationService {
                     "You already have an active hostel application. Cancel it before applying again.");
         }
 
+        if (req.getSelectedRoomId() == null) {
+            throw new BadRequestException("Please select a room before submitting your application.");
+        }
+
+        Room selectedRoom = roomRepo.findById(req.getSelectedRoomId())
+            .orElseThrow(() -> new ResourceNotFoundException("Selected room not found: " + req.getSelectedRoomId()));
+
+        if (selectedRoom.getStatus() == Room.RoomStatus.UNDER_MAINTENANCE || !selectedRoom.hasAvailableBed()) {
+            throw new BadRequestException("Selected room is not currently available for allocation.");
+        }
+
         HostelApplication app = new HostelApplication();
         app.setStudent(student);
-        app.setPreferredBlock(req.getPreferredBlock());
-        app.setPreferredRoomType(req.getPreferredRoomType());
+        app.setSelectedRoom(selectedRoom);
+
+        // Keep preferred fields for compatibility, deriving from selected room when absent.
+        app.setPreferredBlock(req.getPreferredBlock() != null && !req.getPreferredBlock().isBlank()
+            ? req.getPreferredBlock()
+            : selectedRoom.getBlock());
+        app.setPreferredRoomType(req.getPreferredRoomType() != null && !req.getPreferredRoomType().isBlank()
+            ? req.getPreferredRoomType()
+            : selectedRoom.getRoomType().name());
         app.setStatus(HostelApplication.ApplicationStatus.SUBMITTED);
 
         HostelApplication saved = applicationRepo.save(app);
+
+        ensureAccommodationFeeForSelection(student, selectedRoom);
 
         // Observer: notify student that application was received
         eventPublisher.publish(HmsEvent.APPLICATION_SUBMITTED, EventPayload.builder()
@@ -228,6 +254,7 @@ public class ApplicationServiceImpl implements ApplicationService {
     public ApplicationResponseDTO allocateRoomAndBed(Long applicationId, Long roomId,
                                                    Long bedId, String wardenUsername) {
         HostelApplication app = getApp(applicationId);
+        final Long requestedRoomId = roomId;
 
         // Rule 1: Application must be in an allocatable state
         if (app.getStatus() != HostelApplication.ApplicationStatus.APPROVED
@@ -239,11 +266,14 @@ public class ApplicationServiceImpl implements ApplicationService {
 
         Student student = app.getStudent();
 
-        // Gate allocation only when grouped compulsory dues are fully cleared.
+        // Hard gate: accommodation payment must be explicitly VERIFIED by warden.
+        ensureAccommodationFeeVerified(student);
+
+        // Gate allocation only when grouped compulsory dues are fully cleared and verified.
         BigDecimal outstandingDues = calculateDues(student);
         if (outstandingDues.compareTo(BigDecimal.ZERO) > 0) {
             throw new AllocationException(
-                "Cannot allocate room. Student has unpaid compulsory dues of ₹" + outstandingDues);
+            "Cannot allocate room. Student has unpaid or unverified compulsory dues of ₹" + outstandingDues);
         }
 
         // Rule 2: Student must not already have a bed
@@ -253,8 +283,20 @@ public class ApplicationServiceImpl implements ApplicationService {
                     + " in room " + student.getAllocatedBed().getRoom().getRoomNumber());
         }
 
-        Room room = roomRepo.findById(roomId)
-                .orElseThrow(() -> new ResourceNotFoundException("Room not found: " + roomId));
+        Room room;
+        if (requestedRoomId != null) {
+            room = roomRepo.findById(requestedRoomId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Room not found: " + requestedRoomId));
+            if (app.getSelectedRoom() != null && !app.getSelectedRoom().getId().equals(requestedRoomId)) {
+                throw new AllocationException("Room mismatch. Student selected room "
+                        + app.getSelectedRoom().getRoomNumber() + ".");
+            }
+        } else if (app.getSelectedRoom() != null) {
+            room = app.getSelectedRoom();
+        } else {
+            throw new AllocationException("No selected room found for this application.");
+        }
+        final Long effectiveRoomId = room.getId();
 
         // Rule 3: Room must not be under maintenance
         if (room.getStatus() == Room.RoomStatus.UNDER_MAINTENANCE) {
@@ -271,7 +313,7 @@ public class ApplicationServiceImpl implements ApplicationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bed not found: " + bedId));
 
         // Rule 5: Bed must belong to the selected room
-        if (!bed.getRoom().getId().equals(roomId)) {
+        if (!bed.getRoom().getId().equals(effectiveRoomId)) {
             throw new AllocationException("Bed " + bed.getBedLabel()
                     + " does not belong to room " + room.getRoomNumber()
                     + ". It belongs to room " + bed.getRoom().getRoomNumber() + ".");
@@ -291,7 +333,7 @@ public class ApplicationServiceImpl implements ApplicationService {
         studentRepo.save(student);
 
         // Recompute room status from actual bed data (single source of truth)
-        long availableAfter = bedRepo.findByRoomIdAndStatus(roomId, Bed.BedStatus.AVAILABLE).size();
+        long availableAfter = bedRepo.findByRoomIdAndStatus(effectiveRoomId, Bed.BedStatus.AVAILABLE).size();
         room.setStatus(availableAfter == 0 ? Room.RoomStatus.FULL : Room.RoomStatus.PARTIALLY_OCCUPIED);
         roomRepo.save(room);
 
@@ -336,9 +378,9 @@ public class ApplicationServiceImpl implements ApplicationService {
 
         BigDecimal totalDue = BigDecimal.ZERO;
         for (List<FeePayment> entries : obligations.values()) {
-            boolean paid = entries.stream().anyMatch(f ->
-                    f.getStatus() == FeePayment.PaymentStatus.VERIFIED
-                            || f.getStatus() == FeePayment.PaymentStatus.SUCCESS);
+                // Strict policy: compulsory dues are considered settled only after warden verification.
+                boolean paid = entries.stream().anyMatch(f ->
+                    f.getStatus() == FeePayment.PaymentStatus.VERIFIED);
 
             if (!paid) {
                 BigDecimal amountForObligation = entries.stream()
@@ -354,7 +396,7 @@ public class ApplicationServiceImpl implements ApplicationService {
 
     /**
      * Check if all compulsory fees are paid.
-     * Returns true only if all COMPULSORY and applicable CONDITIONAL fees are VERIFIED or SUCCESS.
+     * Returns true only if all compulsory fees are VERIFIED.
      */
     public boolean areAllCompulsoryFeesPaid(Student student) {
         return calculateDues(student).compareTo(BigDecimal.ZERO) == 0;
@@ -364,6 +406,7 @@ public class ApplicationServiceImpl implements ApplicationService {
 
     private ApplicationResponseDTO toResponse(HostelApplication a) {
         Student s = a.getStudent();
+        Room selected = a.getSelectedRoom();
         Room r    = a.getAllocatedRoom();
         Bed  b    = a.getAllocatedBed();
         return ApplicationResponseDTO.builder()
@@ -374,6 +417,10 @@ public class ApplicationServiceImpl implements ApplicationService {
                 .status(a.getStatus().name())
                 .preferredBlock(a.getPreferredBlock())
                 .preferredRoomType(a.getPreferredRoomType())
+                .selectedRoomId(selected != null ? selected.getId() : null)
+                .selectedRoomNumber(selected != null ? selected.getRoomNumber() : null)
+                .selectedRoomType(selected != null ? selected.getRoomType().name() : null)
+                .selectedRoomAllocationFee(selected != null ? getAccommodationFeeForRoom(selected) : null)
                 .allocatedRoomId(r != null ? r.getId() : null)
                 .allocatedRoomNumber(r != null ? r.getRoomNumber() : null)
                 .allocatedRoomType(r != null ? r.getRoomType().name() : null)
@@ -402,5 +449,79 @@ public class ApplicationServiceImpl implements ApplicationService {
     private Warden getWarden(String username) {
         return wardenRepo.findByUsername(username)
                 .orElseThrow(() -> new ResourceNotFoundException("Warden not found: " + username));
+    }
+
+    private BigDecimal getAccommodationFeeForRoom(Room room) {
+        if (room.getRoomType() == null) {
+            return TRIPLE_ROOM_FEE;
+        }
+        return switch (room.getRoomType()) {
+            case SINGLE -> SINGLE_ROOM_FEE;
+            case DOUBLE -> DOUBLE_ROOM_FEE;
+            case TRIPLE -> TRIPLE_ROOM_FEE;
+        };
+    }
+
+    private void ensureAccommodationFeeVerified(Student student) {
+        String semester = "SEM_" + student.getSemester();
+        List<FeePayment> accommodationFees = feePaymentRepo.findByStudent(student).stream()
+                .filter(f -> FeePayment.FeeType.ACCOMMODATION.name().equalsIgnoreCase(f.getFeeType()))
+                .filter(f -> semester.equals(f.getSemester()))
+                .toList();
+
+        if (accommodationFees.isEmpty()) {
+            throw new AllocationException(
+                    "Cannot allocate bed. Accommodation fee is not initiated for " + semester + ".");
+        }
+
+        boolean verified = accommodationFees.stream()
+                .anyMatch(f -> f.getStatus() == FeePayment.PaymentStatus.VERIFIED);
+        if (!verified) {
+            throw new AllocationException(
+                    "Cannot allocate bed. Accommodation fee must be verified by warden before allocation.");
+        }
+    }
+
+    private void ensureAccommodationFeeForSelection(Student student, Room selectedRoom) {
+        String semester = "SEM_" + student.getSemester();
+        BigDecimal amount = getAccommodationFeeForRoom(selectedRoom);
+
+        List<FeePayment> existing = feePaymentRepo.findByStudent(student).stream()
+                .filter(f -> FeePayment.FeeType.ACCOMMODATION.name().equals(f.getFeeType()))
+                .filter(f -> semester.equals(f.getSemester()))
+                .toList();
+
+        boolean alreadyPaid = existing.stream().anyMatch(f ->
+                f.getStatus() == FeePayment.PaymentStatus.SUCCESS
+                        || f.getStatus() == FeePayment.PaymentStatus.VERIFIED);
+        if (alreadyPaid) {
+            return;
+        }
+
+        FeePayment target = existing.stream()
+                .filter(f -> EnumSet.of(
+                        FeePayment.PaymentStatus.PENDING,
+                        FeePayment.PaymentStatus.FAILED,
+                        FeePayment.PaymentStatus.OVERDUE
+                ).contains(f.getStatus()))
+                .max(Comparator.comparing(FeePayment::getCreatedAt))
+                .orElse(null);
+
+        if (target == null) {
+            FeePayment newFee = new FeePayment();
+            newFee.setStudent(student);
+            newFee.setFeeType(FeePayment.FeeType.ACCOMMODATION.name());
+            newFee.setCategory(FeePayment.FeeCategory.COMPULSORY);
+            newFee.setSemester(semester);
+            newFee.setAmount(amount);
+            newFee.setStatus(FeePayment.PaymentStatus.PENDING);
+            newFee.setDueDate(LocalDate.now().plusDays(7));
+            feePaymentRepo.save(newFee);
+            return;
+        }
+
+        target.setAmount(amount);
+        target.setDueDate(LocalDate.now().plusDays(7));
+        feePaymentRepo.save(target);
     }
 }

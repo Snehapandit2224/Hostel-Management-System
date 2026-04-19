@@ -30,6 +30,8 @@ public class DataSeeder implements CommandLineRunner {
     private final StudentRepository studentRepo;
     private final RoomRepository roomRepo;
     private final BedRepository bedRepo;
+    private final BusRouteRepository busRouteRepo;
+    private final BusRepository busRepo;
     private final HostelApplicationRepository applicationRepo;
     private final ComplaintRepository complaintRepo;
     private final MaintenanceTaskRepository taskRepo;
@@ -47,10 +49,9 @@ public class DataSeeder implements CommandLineRunner {
         seedStaff();
         seedStudents();
         seedRoomsAndBeds();
-        seedApplications();
         seedComplaints();
         seedMaintenanceTasks();
-        seedFees();
+        seedBusRoutesAndBuses();
         log.info("[Seeder] ✅ Demo data seeded successfully.");
     }
 
@@ -181,40 +182,30 @@ public class DataSeeder implements CommandLineRunner {
 
     private void seedApplications() {
         // Get seeded students
-        Student student1 = studentRepo.findByUsername("student1").get();
         Student student2 = studentRepo.findByUsername("student2").get();
         Student student3 = studentRepo.findByUsername("student3").get();
 
-        // Application 1: Siansha Bhushan - SUBMITTED
+        // Application 1: Sneha Pandit - APPROVED (ready for room allocation)
         HostelApplication app1 = new HostelApplication();
-        app1.setStudent(student1);
-        app1.setPreferredBlock("B");
-        app1.setPreferredRoomType("SINGLE");
-        app1.setStatus(HostelApplication.ApplicationStatus.SUBMITTED);
+        app1.setStudent(student2);
+        app1.setPreferredBlock("A");
+        app1.setPreferredRoomType("DOUBLE");
+        app1.setStatus(HostelApplication.ApplicationStatus.APPROVED);
         app1.setCreatedAt(java.time.LocalDateTime.now());
+        app1.setReviewedBy(wardenRepo.findByUsername("warden1").get());
+        app1.setReviewedAt(java.time.LocalDateTime.now());
         applicationRepo.save(app1);
 
-        // Application 2: Sneha Pandit - APPROVED (ready for room allocation)
+        // Application 2: Sreejata Maity - UNDER_REVIEW
         HostelApplication app2 = new HostelApplication();
-        app2.setStudent(student2);
+        app2.setStudent(student3);
         app2.setPreferredBlock("A");
-        app2.setPreferredRoomType("DOUBLE");
-        app2.setStatus(HostelApplication.ApplicationStatus.APPROVED);
+        app2.setPreferredRoomType("TRIPLE");
+        app2.setStatus(HostelApplication.ApplicationStatus.UNDER_REVIEW);
         app2.setCreatedAt(java.time.LocalDateTime.now());
-        app2.setReviewedBy(wardenRepo.findByUsername("warden1").get());
-        app2.setReviewedAt(java.time.LocalDateTime.now());
         applicationRepo.save(app2);
 
-        // Application 3: Sreejata Maity - UNDER_REVIEW
-        HostelApplication app3 = new HostelApplication();
-        app3.setStudent(student3);
-        app3.setPreferredBlock("A");
-        app3.setPreferredRoomType("TRIPLE");
-        app3.setStatus(HostelApplication.ApplicationStatus.UNDER_REVIEW);
-        app3.setCreatedAt(java.time.LocalDateTime.now());
-        applicationRepo.save(app3);
-
-        log.info("[Seeder] 3 demo applications created (SUBMITTED, APPROVED, UNDER_REVIEW)");
+        log.info("[Seeder] 2 demo applications created (APPROVED, UNDER_REVIEW)");
     }
 
     private void seedComplaints() {
@@ -255,20 +246,11 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void seedFees() {
-        Student student1 = studentRepo.findByUsername("student1").orElse(null);
         Student student2 = studentRepo.findByUsername("student2").orElse(null);
         Student student3 = studentRepo.findByUsername("student3").orElse(null);
         Student student4 = studentRepo.findByUsername("student4").orElse(null);
 
-        if (student1 == null) return;  // Guard against incomplete seeding
-
-        // Student 1: All compulsory fees paid
-        createFee(student1, FeePayment.FeeType.ACCOMMODATION, FeePayment.FeeCategory.COMPULSORY,
-                new java.math.BigDecimal("50000"), FeePayment.PaymentStatus.VERIFIED);
-        createFee(student1, FeePayment.FeeType.MESS, FeePayment.FeeCategory.COMPULSORY,
-                new java.math.BigDecimal("30000"), FeePayment.PaymentStatus.VERIFIED);
-        createFee(student1, FeePayment.FeeType.MAINTENANCE, FeePayment.FeeCategory.COMPULSORY,
-                new java.math.BigDecimal("5000"), FeePayment.PaymentStatus.VERIFIED);
+        if (student2 == null) return;  // Guard against incomplete seeding
 
         // Student 2: Accommodation paid, Mess & Maintenance unpaid
         createFee(student2, FeePayment.FeeType.ACCOMMODATION, FeePayment.FeeCategory.COMPULSORY,
@@ -299,7 +281,7 @@ public class DataSeeder implements CommandLineRunner {
         createFee(student4, FeePayment.FeeType.MISCELLANEOUS, FeePayment.FeeCategory.OPTIONAL,
                 new java.math.BigDecimal("2000"), FeePayment.PaymentStatus.PENDING);
 
-        log.info("[Seeder] ✅ Demo fees seeded for 4 students");
+        log.info("[Seeder] ✅ Demo fees seeded for 3 students");
     }
 
     private void createFee(Student student, FeePayment.FeeType type, FeePayment.FeeCategory category,
@@ -313,5 +295,45 @@ public class DataSeeder implements CommandLineRunner {
         fp.setSemester("SEM_6");
         fp.setDueDate(java.time.LocalDate.now().plusMonths(3));
         feePaymentRepo.save(fp);
+    }
+
+    private void seedBusRoutesAndBuses() {
+        if (busRouteRepo.count() > 0 || busRepo.count() > 0) {
+            log.info("[Seeder] Bus routes already present, skipping bus seed.");
+            return;
+        }
+
+        seedRouteWithBuses("BMTC-400E", "Silk Board to PES RR Nagar", "Silk Board Junction", "PES University RR Nagar", "45 mins",
+                new String[]{"KA-01-F-4001", "KA-01-F-4002", "KA-01-F-4003"}, new int[]{45, 45, 40}, new int[]{32, 45, 18});
+
+        seedRouteWithBuses("BMTC-500D", "Kengeri to PES RR Nagar", "Kengeri Satellite Town", "PES University RR Nagar", "35 mins",
+                new String[]{"KA-01-F-5001", "KA-01-F-5002"}, new int[]{42, 40}, new int[]{21, 0});
+
+        seedRouteWithBuses("BMTC-401K", "Banashankari to PES RR Nagar", "Banashankari Bus Station", "PES University RR Nagar", "50 mins",
+                new String[]{"KA-01-F-4011", "KA-01-F-4012"}, new int[]{50, 48}, new int[]{12, 47});
+
+        log.info("[Seeder] Seeded 3 routes and 7 buses for PES connectivity.");
+    }
+
+    private void seedRouteWithBuses(String code, String name, String from, String to, String duration,
+                                    String[] busNumbers, int[] capacities, int[] occupiedSeats) {
+        BusRoute route = new BusRoute();
+        route.setRouteCode(code);
+        route.setRouteName(name);
+        route.setFromStop(from);
+        route.setToStop(to);
+        route.setEstimatedDuration(duration);
+        route.setActive(true);
+        route = busRouteRepo.save(route);
+
+        for (int i = 0; i < busNumbers.length; i++) {
+            Bus bus = new Bus();
+            bus.setBusRoute(route);
+            bus.setBusNumber(busNumbers[i]);
+            bus.setCapacity(capacities[i]);
+            bus.setOccupiedSeats(occupiedSeats[i]);
+            bus.setActive(true);
+            busRepo.save(bus);
+        }
     }
 }

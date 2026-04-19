@@ -11,6 +11,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * StudentController – GRASP Controller for all student-initiated use cases.
@@ -31,8 +32,10 @@ import java.util.List;
 public class StudentController {
 
     private final ApplicationService applicationService;
+    private final RoomService roomService;
     private final FeeService feeService;
     private final ComplaintService complaintService;
+    private final BusService busService;
     private final BusPassService busPassService;
     private final NotificationService notificationService;
 
@@ -61,6 +64,39 @@ public class StudentController {
             @PathVariable Long id, Authentication auth) {
         return ResponseEntity.ok(ApiResponse.success(
                 applicationService.getApplicationById(id, auth.getName())));
+    }
+
+    /** GET /api/student/rooms/available */
+    @GetMapping({"/rooms/available", "/rooms/available/"})
+    public ResponseEntity<ApiResponse<List<RoomResponseDTO>>> availableRooms() {
+        List<RoomResponseDTO> rooms = roomService.getRoomsWithAvailableBeds().stream()
+            .map(room -> RoomResponseDTO.builder()
+                .id(room.getId())
+                .roomNumber(room.getRoomNumber())
+                .block(room.getBlock())
+                .floor(room.getFloor())
+                .capacity(room.getCapacity())
+                .occupiedBeds(room.getOccupiedBeds())
+                .availableBeds(room.getAvailableBeds())
+                .allocationFee(room.getAllocationFee())
+                .roomType(room.getRoomType())
+                .status(room.getStatus())
+                .beds(List.of())
+                .build())
+            .collect(Collectors.toList());
+        return ResponseEntity.ok(ApiResponse.success(rooms));
+    }
+
+    /** GET /api/student/bus/routes */
+    @GetMapping({"/bus/routes", "/bus/routes/"})
+    public ResponseEntity<ApiResponse<List<BusRouteResponseDTO>>> availableBusRoutes() {
+        return ResponseEntity.ok(ApiResponse.success(busService.getAvailableRoutes()));
+    }
+
+    /** GET /api/student/bus/routes/{routeId}/buses */
+    @GetMapping({"/bus/routes/{routeId}/buses", "/bus/routes/{routeId}/buses/"})
+    public ResponseEntity<ApiResponse<List<BusResponseDTO>>> availableBusesForRoute(@PathVariable Long routeId) {
+        return ResponseEntity.ok(ApiResponse.success(busService.getAvailableBusesByRoute(routeId)));
     }
 
     // ── Fee Payment ──────────────────────────────────────────

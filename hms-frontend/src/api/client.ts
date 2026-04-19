@@ -68,6 +68,9 @@ export const authAPI = {
 //   /student/bus-pass       ✅ exists (GET)
 export const studentAPI = {
   getApplications: () => api.get('/student/applications'),
+  getAvailableRooms: () => api.get('/student/rooms/available'),
+  getBusRoutes: () => api.get('/student/bus/routes'),
+  getBusesForRoute: (routeId: number) => api.get(`/student/bus/routes/${routeId}/buses`),
   createApplication: (data: any) => api.post('/student/applications', data),
   getComplaints: () => api.get('/student/complaints'),
   createComplaint: (data: any) => api.post('/student/complaints', data),
@@ -106,6 +109,10 @@ export const adminAPI = {
   updateRoomStatus: (id: number, status: string) =>
     api.put(`/admin/rooms/${id}/status`, null, { params: { status } }),
   addBed: (roomId: number, data: any) => api.post(`/admin/rooms/${roomId}/beds`, data),
+  getBusRoutes: () => api.get('/admin/bus/routes'),
+  createBusRoute: (data: any) => api.post('/admin/bus/routes', data),
+  getBusesForRoute: (routeId: number) => api.get(`/admin/bus/routes/${routeId}/buses`),
+  createBus: (routeId: number, data: any) => api.post(`/admin/bus/routes/${routeId}/buses`, data),
   getOccupancyReport: () => api.get('/admin/reports/occupancy'),
   getFeeReport: (period = 'ALL') => api.get(`/admin/reports/fees?period=${period}`),
   getComplaintReport: () => api.get('/admin/reports/complaints'),
@@ -127,9 +134,13 @@ export const wardenAPI = {
   getApplications: () => api.get('/warden/applications'),
   reviewApplication: (id: number, decision: string, remarks?: string, rejectionReason?: string) =>
     api.put(`/warden/applications/${id}/review`, { decision, remarks, rejectionReason }),
-  allocateRoom: (applicationId: number, roomId: number, bedId: number) =>
+  allocateRoom: (applicationId: number, roomId: number | null, bedId: number) =>
     api.post(`/warden/applications/${applicationId}/allocate`, null, {
-      params: { roomId, bedId },
+      params: roomId ? { roomId, bedId } : { bedId },
+    }),
+  allocateBed: (applicationId: number, bedId: number) =>
+    api.post(`/warden/applications/${applicationId}/allocate`, null, {
+      params: { bedId },
     }),
   getAllPayments: () => api.get('/warden/payments'),
   verifyPayment: (id: number) => api.put(`/warden/payments/${id}/verify`),

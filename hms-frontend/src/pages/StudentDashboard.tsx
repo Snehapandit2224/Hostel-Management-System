@@ -18,15 +18,18 @@ export default function StudentDashboard() {
   const [activeTab, setActiveTab] = useState('applications');
   
   // Data states
-  const [applications, setApplications] = useState([]);
-  const [fees, setFees] = useState([]);
-  const [complaints, setComplaints] = useState([]);
-  const [busPasses, setBusPasses] = useState([]);
-  const [notifications, setNotifications] = useState([]);
+  const [applications, setApplications] = useState<any[]>([]);
+  const [availableRooms, setAvailableRooms] = useState<any[]>([]);
+  const [fees, setFees] = useState<any[]>([]);
+  const [complaints, setComplaints] = useState<any[]>([]);
+  const [busPasses, setBusPasses] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [busRoutes, setBusRoutes] = useState<any[]>([]);
+  const [routeBuses, setRouteBuses] = useState<any[]>([]);
 
   // Form states
   const [appFormOpen, setAppFormOpen] = useState(false);
-  const [appForm, setAppForm] = useState({ preferredBlock: '', preferredRoomType: 'SINGLE' });
+  const [appForm, setAppForm] = useState({ selectedRoomId: '' });
   
   const [feeFormOpen, setFeeFormOpen] = useState(false);
   const [feeForm, setFeeForm] = useState({ paymentId: null as number | null, amount: '', feeType: '', semester: '', paymentMethod: 'CARD', paymentMetadata: '' });
@@ -42,9 +45,8 @@ export default function StudentDashboard() {
 
   const [busPassFormOpen, setBusPassFormOpen] = useState(false);
   const [busPassForm, setBusPassForm] = useState({
-    routeNumber: '',
-    fromStop: '',
-    toStop: '',
+    routeId: '',
+    busId: '',
     validFrom: '',
     validTo: '',
   });
@@ -63,21 +65,76 @@ export default function StudentDashboard() {
     try {
       setLoading(true);
       setError('');
-      const [appRes, feesRes, complaintRes, busRes, notifRes] = await Promise.all([
+      const results = await Promise.allSettled([
         studentAPI.getApplications(),
+        studentAPI.getAvailableRooms(),
         studentAPI.getFeePayments(),
         studentAPI.getComplaints(),
         studentAPI.getBusPass(),
         studentAPI.getNotifications(),
+        studentAPI.getBusRoutes(),
       ]);
-      
-      setApplications(appRes.data.data || []);
-      setFees(normalizeLatestPaymentRecords(feesRes.data.data || []));
-      setComplaints(complaintRes.data.data || []);
-      setBusPasses(busRes.data.data || []);
-      setNotifications(notifRes.data.data || []);
+
+      const [appRes, roomsRes, feesRes, complaintRes, busRes, notifRes, busRoutesRes] = results;
+
+      if (appRes.status === 'fulfilled') {
+        setApplications(appRes.value.data.data || []);
+      } else {
+        setApplications([]);
+      }
+
+      if (roomsRes.status === 'fulfilled') {
+        setAvailableRooms(roomsRes.value.data.data || []);
+      } else {
+        setAvailableRooms([]);
+      }
+
+      if (feesRes.status === 'fulfilled') {
+        setFees(normalizeLatestPaymentRecords(feesRes.value.data.data || []));
+      } else {
+        setFees([]);
+      }
+
+      if (complaintRes.status === 'fulfilled') {
+        setComplaints(complaintRes.value.data.data || []);
+      } else {
+        setComplaints([]);
+      }
+
+      if (busRes.status === 'fulfilled') {
+        setBusPasses(busRes.value.data.data || []);
+      } else {
+        setBusPasses([]);
+      }
+
+      if (notifRes.status === 'fulfilled') {
+        setNotifications(notifRes.value.data.data || []);
+      } else {
+        setNotifications([]);
+      }
+
+      if (busRoutesRes.status === 'fulfilled') {
+        setBusRoutes(busRoutesRes.value.data.data || []);
+      } else {
+        setBusRoutes([]);
+      }
+
+      const endpointErrors: string[] = [];
+      const labels = ['applications', 'rooms', 'payments', 'complaints', 'bus pass', 'notifications', 'bus routes'];
+      results.forEach((r, idx) => {
+        if (r.status === 'rejected') {
+          const err: any = r.reason;
+          const status = err?.response?.status;
+          const backendMsg = err?.response?.data?.error || err?.response?.data?.message;
+          endpointErrors.push(`${labels[idx]} (${status || 'ERR'}${backendMsg ? `: ${backendMsg}` : ''})`);
+        }
+      });
+
+      if (endpointErrors.length > 0) {
+        setError(`Some sections failed to load: ${endpointErrors.join(', ')}`);
+      }
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || 'Failed to load data';
+      const msg = err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to load data';
       setError(msg);
       console.error('[StudentDashboard]', msg);
     } finally {
@@ -85,17 +142,38 @@ export default function StudentDashboard() {
     }
   };
 
+  useEffect(() => {
+    const loadRouteBuses = async () => {
+      if (!busPassForm.routeId) {
+        setRouteBuses([]);
+        return;
+      }
+
+      try {
+        const res = await studentAPI.getBusesForRoute(Number(busPassForm.routeId));
+        setRouteBuses(res.data.data || []);
+      } catch {
+        setRouteBuses([]);
+      }
+    };
+
+    loadRouteBuses();
+  }, [busPassForm.routeId]);
+
   // Application submission
   const handleApplicationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       setSubmitting(true);
-      const res = await studentAPI.createApplication(appForm);
+      const res = await studentAPI.createApplication({
+        selectedRoomId: Number(appForm.selectedRoomId),
+      });
       setApplications([...(applications || []), res.data.data]);
       setAppFormOpen(false);
-      setAppForm({ preferredBlock: '', preferredRoomType: 'SINGLE' });
+      setAppForm({ selectedRoomId: '' });
       setSuccessMsg('✓ Application created successfully');
       setTimeout(() => setSuccessMsg(''), 3000);
+      await loadAllData();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to create application');
     } finally {
@@ -165,9 +243,8 @@ export default function StudentDashboard() {
       setBusPasses([...(busPasses || []), res.data.data]);
       setBusPassFormOpen(false);
       setBusPassForm({
-        routeNumber: '',
-        fromStop: '',
-        toStop: '',
+        routeId: '',
+        busId: '',
         validFrom: '',
         validTo: '',
       });
@@ -245,6 +322,8 @@ export default function StudentDashboard() {
     setAppFormOpen(true);
   };
 
+  const selectedRoom = availableRooms.find((room: any) => String(room.id) === appForm.selectedRoomId);
+
   if (loading)
     return (
       <div className="py-16 flex flex-col items-center gap-3 text-slate-600">
@@ -319,25 +398,28 @@ export default function StudentDashboard() {
 
               {appFormOpen && (
                 <form onSubmit={handleApplicationSubmit} className="dashboard-form">
-                  <Input
-                    type="text"
-                    placeholder="Preferred Block (e.g., A, B, Girls)"
-                    value={appForm.preferredBlock}
-                    onChange={(e) => setAppForm({ ...appForm, preferredBlock: e.target.value })}
-                    required
-                  />
                   <FormSelect
-                    value={appForm.preferredRoomType}
-                    onValueChange={(value) => setAppForm({ ...appForm, preferredRoomType: value })}
+                    value={appForm.selectedRoomId || '__NONE__'}
+                    onValueChange={(value) => setAppForm({ ...appForm, selectedRoomId: value === '__NONE__' ? '' : value })}
                     options={[
-                      { value: 'SINGLE', label: 'Single' },
-                      { value: 'DOUBLE', label: 'Double' },
-                      { value: 'TRIPLE', label: 'Triple' },
+                      { value: '__NONE__', label: 'Select Room' },
+                      ...availableRooms.map((room: any) => ({
+                        value: String(room.id),
+                        label: `${room.roomNumber} | Block ${room.block} | ${room.roomType} | ${formatCurrency(room.allocationFee || 0)} | ${room.availableBeds} beds available`,
+                      })),
                     ]}
                   />
+                  {selectedRoom && (
+                    <div className="rounded border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                      <p className="font-medium">Selected Room: {selectedRoom.roomNumber}</p>
+                      <p>Block: {selectedRoom.block}</p>
+                      <p>Type: {selectedRoom.roomType}</p>
+                      <p>Accommodation Fee: {formatCurrency(selectedRoom.allocationFee || 0)}</p>
+                    </div>
+                  )}
                   <Button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || !appForm.selectedRoomId}
                     className="w-full"
                   >
                     {submitting ? 'Submitting...' : 'Submit Application'}
@@ -353,8 +435,13 @@ export default function StudentDashboard() {
                     <div key={app.id} className="dashboard-card space-y-2">
                       <div className="flex justify-between items-start">
                         <div>
-                          <p className="font-medium">{app.preferredRoomType} Room in Block {app.preferredBlock}</p>
+                          <p className="font-medium">
+                            Selected Room: {app.selectedRoomNumber ? `${app.selectedRoomNumber} (${app.selectedRoomType})` : `${app.preferredRoomType} in ${app.preferredBlock}`}
+                          </p>
                           <p className="text-sm text-gray-600">Application ID: {app.id}</p>
+                          {app.selectedRoomAllocationFee && (
+                            <p className="text-sm text-gray-600">Accommodation Fee: {formatCurrency(app.selectedRoomAllocationFee)}</p>
+                          )}
                         </div>
                         <StatusBadge status={app.status} />
                       </div>
@@ -639,27 +726,44 @@ export default function StudentDashboard() {
 
               {busPassFormOpen && (
                 <form onSubmit={handleBusPassSubmit} className="dashboard-form">
-                  <Input
-                    type="text"
-                    placeholder="Route Number"
-                    value={busPassForm.routeNumber}
-                    onChange={(e) => setBusPassForm({ ...busPassForm, routeNumber: e.target.value })}
-                    required
+                  <FormSelect
+                    value={busPassForm.routeId || '__NONE__'}
+                    onValueChange={(value) => setBusPassForm({ ...busPassForm, routeId: value === '__NONE__' ? '' : value, busId: '' })}
+                    options={[
+                      { value: '__NONE__', label: 'Select Bus Route' },
+                      ...busRoutes.map((route: any) => ({
+                        value: String(route.id),
+                        label: `${route.routeCode} | ${route.routeName} | ${route.availableBuses} buses available`,
+                      })),
+                    ]}
                   />
-                  <Input
-                    type="text"
-                    placeholder="From Stop"
-                    value={busPassForm.fromStop}
-                    onChange={(e) => setBusPassForm({ ...busPassForm, fromStop: e.target.value })}
-                    required
+                  <FormSelect
+                    value={busPassForm.busId || '__NONE__'}
+                    onValueChange={(value) => setBusPassForm({ ...busPassForm, busId: value === '__NONE__' ? '' : value })}
+                    options={[
+                      { value: '__NONE__', label: busPassForm.routeId ? 'Select Bus' : 'Choose a route first' },
+                      ...routeBuses.map((bus: any) => ({
+                        value: String(bus.id),
+                        label: `${bus.busNumber} | ${bus.availableSeats} seats left | Cap ${bus.capacity}`,
+                      })),
+                    ]}
+                    disabled={!busPassForm.routeId}
                   />
-                  <Input
-                    type="text"
-                    placeholder="To Stop"
-                    value={busPassForm.toStop}
-                    onChange={(e) => setBusPassForm({ ...busPassForm, toStop: e.target.value })}
-                    required
-                  />
+                  {busPassForm.routeId && routeBuses.length === 0 && (
+                    <p className="text-sm text-amber-700 bg-amber-50 p-2 rounded">
+                      No buses with available seats on this route.
+                    </p>
+                  )}
+                  {busPassForm.busId && (() => {
+                    const selectedBus = routeBuses.find((bus: any) => String(bus.id) === busPassForm.busId);
+                    return selectedBus ? (
+                      <div className="rounded border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                        <p className="font-medium">Selected Bus: {selectedBus.busNumber}</p>
+                        <p>Route: {selectedBus.routeCode} | {selectedBus.routeName}</p>
+                        <p>Capacity: {selectedBus.capacity} | Available: {selectedBus.availableSeats}</p>
+                      </div>
+                    ) : null;
+                  })()}
                   <Input
                     type="date"
                     value={busPassForm.validFrom}
@@ -674,7 +778,7 @@ export default function StudentDashboard() {
                   />
                   <Button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || !busPassForm.routeId || !busPassForm.busId}
                     className="w-full bg-blue-600 hover:bg-blue-700"
                   >
                     {submitting ? 'Submitting...' : 'Apply for Bus Pass'}
@@ -690,7 +794,11 @@ export default function StudentDashboard() {
                     <div key={bp.id} className="border rounded p-4 space-y-2">
                       <div className="flex justify-between items-start">
                         <div>
-                          <p className="font-medium">Route {bp.routeNumber}: {bp.fromStop} → {bp.toStop}</p>
+                          <p className="font-medium">
+                            {bp.busNumber ? `${bp.busNumber} — ` : ''}
+                            Route {bp.routeNumber}: {bp.fromStop} → {bp.toStop}
+                          </p>
+                          {bp.routeName && <p className="text-sm text-gray-600">{bp.routeName}</p>}
                           <p className="text-sm text-gray-600">Valid: {formatDate(bp.validFrom)} to {formatDate(bp.validTo)}</p>
                         </div>
                         <StatusBadge status={bp.status} />
