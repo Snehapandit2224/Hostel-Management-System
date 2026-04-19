@@ -1,0 +1,42 @@
+# Maven
+.mvn/
+mvnw
+mvnw.cmd
+
+# IDE
+.vscode/
+.idea/
+*.iml
+*.iws
+*.ipr
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Build
+target/
+dist/
+build/
+*.class
+*.jar
+*.war
+
+# Dependencies
+*.o
+*.a
+*.lib
+
+# Logs
+logs/
+*.log
+
+# Environment
+.env
+.env.local
+*.properties.local
+
+# OS
+Thumbs.db
+.AppleDouble
+.LSOverride
